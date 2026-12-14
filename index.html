@@ -39,7 +39,7 @@ header p{margin:0 0 18px;color:#bcd3cf;max-width:62ch}
 .und .t{background:var(--acc);color:#16181b;border:0}
 .und button{background:transparent;color:var(--acc);text-decoration:underline;min-height:30px;padding:0 6px}
 
-.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 0}
+.bar{position:static;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 0}
 .bar .wrap{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .bar input,.bar select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 12px}
 .bar input[type=search]{flex:1 1 200px}
@@ -53,7 +53,9 @@ main{padding:8px 0 60px}
 .g{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px}
 .g h3{margin:0;font-size:19px;line-height:1.2}
 .md{display:flex;flex-wrap:wrap;gap:6px}
-.m{font-size:14px;font-weight:600;padding:4px 10px;border-radius:8px;border:1px solid var(--line)}
+.m{font-size:13px;font-weight:600;padding:3px 8px;border-radius:7px;border:1px solid var(--line);white-space:nowrap}
+.m b{font-weight:800}
+@media(min-width:900px){.bar{position:sticky;top:0}}
 .m.on{background:var(--acc);color:#16181b;border-color:var(--acc)}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
 .t{font-size:13px;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--band) 14%,var(--card));border:1px solid var(--line)}
@@ -95,6 +97,7 @@ main{padding:8px 0 60px}
 
 <main class="wrap">
   <div class="count" id="cnt">Carregando os jogos…</div>
+  <div class="count hint">O número em cada modo é até quantas pessoas jogam juntas nele.</div>
   <div class="grid" id="grid"></div>
   <div class="msg" id="msg" hidden></div>
 </main>
@@ -104,6 +107,7 @@ main{padding:8px 0 60px}
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=s=>String(s??'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
+const limpo=s=>norm(s).replace(/[^a-z0-9]+/g,' ').trim(); // compara nomes sem ®, ™, pontuação
 const yes=v=>['sim','s','x','true','1','yes','y','verdadeiro'].includes(norm(v));
 /* número de um modo: 4 → 4; "sim"/"x" → 99 (tem, número desconhecido); vazio/"não"/0 → 0 */
 const cnt=v=>{const n=parseInt(v,10);if(!isNaN(n))return Math.max(0,n);return yes(v)?99:0};
@@ -147,7 +151,7 @@ function gviz(id){
 const GEN=['Ação','Aventura','RPG','MMORPG','MMO','Luta','Tiro','Battle Royale','Hero Shooter','MOBA','Sobrevivência','Terror','Estratégia','Puzzle','Plataforma','Corrida','Esporte','Simulação','Roguelike','Soulslike','Metroidvania','Hack and Slash','Stealth','Mundo aberto','Sandbox','Construção','Party','Cartas','Ritmo','Narrativo','Cooperativo'];
 const GALIAS={'action':'Ação','adventure':'Aventura','acao e aventura':'Ação','fps':'Tiro','shooter':'Tiro','survival':'Sobrevivência','horror':'Terror','strategy':'Estratégia','racing':'Corrida','sports':'Esporte','esportes':'Esporte','simulation':'Simulação','open world':'Mundo aberto','massivamente multijogador':'MMO','massively multiplayer':'MMO','roguelite':'Roguelike'};
 const canon=s=>{const n=norm(s);return GEN.find(x=>norm(x)===n)||GALIAS[n]||s.charAt(0).toUpperCase()+s.slice(1)};
-const COLS={nome:['nome','jogo'],solo:['solo','singleplayer'],ho:['historia coop','historia co-op','campanha coop'],co:['coop online','co-op online'],cl:['coop local','co-op local'],pvp:['pvp','versus'],generos:['generos','genero'],duracao:['duracao'],obs:['obs','observacao','observacoes'],steam:['steam','link']};
+const COLS={nome:['nome','jogo'],solo:['solo','singleplayer','single player','campanha solo'],ho:['historia coop','historia co-op','campanha coop'],co:['coop online','co-op online'],cl:['coop local','co-op local'],pvp:['pvp','versus'],generos:['generos','genero'],duracao:['duracao'],obs:['obs','observacao','observacoes'],steam:['steam','link']};
 function toGames(rows){
   const h=rows[0].map(norm),idx={};
   for(const k in COLS)idx[k]=h.findIndex(x=>COLS[k].includes(x));
@@ -180,18 +184,28 @@ const SYN={terror:['terror','medo','horror','assustador'],tiro:['tiro','fps','sh
 function understand(text){
   const t=' '+norm(text).replace(/[^\w\s-]/g,' ').replace(/\s+/g,' ')+' ';
   const r={n:0,modos:[],coop:false,gens:[],notGens:[]};
-  const d=t.match(/\b(\d{1,2})\b/);
-  if(d)r.n=+d[1];else for(const w in NUM)if(t.includes(' '+w+' ')){r.n=NUM[w];break}
+  // números: "3 ou 4" / "2 a 4" → o maior; "eu e mais 2" / "com 5 amigos" → +1 (conta você)
+  const W=Object.keys(NUM).filter(w=>NUM[w]>1).join('|');
+  const val=s=>/^\d+$/.test(s)?+s:NUM[s];
+  const nums=[...t.matchAll(new RegExp('\\s(\\d{1,2}|'+W+')(?=\\s)','g'))].map(m=>({v:val(m[1]),i:m.index}))
+    .filter(x=>!/^\s*(h|hr|hrs|horas?|min|minutos?)\s/.test(t.slice(x.i+String(x.v).length+1)));
+  if(nums.length){
+    r.n=Math.max(...nums.map(x=>x.v));
+    if(/(eu e mais|eu \+|com mais|com|nos e mais)\s+(\d{1,2}|\w+)\s+(amig|pesso|parceir|colega|primo|irmao)/.test(t)||/(eu e mais|eu \+)\s+(\d{1,2}|\w+)\s/.test(t))r.n+=1;
+  }else if(/\sx1\s/.test(t)){r.n=2}
+  else if(/(\seu e (meu|minha|o|a)\s|\s(meu|minha) \w+ e eu\s|\scom (meu|minha|o|a) (namorad|espos|marid|irma|pai|mae|filh|prim|amig|parceir|colega|tio|tia|avo|vo|crush))/.test(t))r.n=2;
+  else if(/\s(sozinho|solo|so eu)\s/.test(t))r.n=1;
   const add=m=>{if(!r.modos.includes(m))r.modos.push(m)};
-  if(/historia|campanha|enredo|narrativ/.test(t))add('ho');
+  if(/historia|campanha|enredo|narrativ|zerar/.test(t)&&!/(sem|nao precisa de|tanto faz a?) (historia|campanha)/.test(t))add('ho');
   if(/online|internet|cada um na sua casa|a distancia|discord/.test(t))add('co');
   if(/ local |sofa|tela dividida|mesmo pc|mesma tela|split|controle/.test(t))add('cl');
-  if(/pvp| contra |competitiv|versus| vs |rivalidade|x1|squad|ranqueada/.test(t))add('pvp');
+  if(/pvp| contra |competitiv|versus| vs |rivalidade| x1 |squad|ranqueada|partida contra/.test(t))add('pvp');
+  if(r.modos.includes('pvp')&&r.modos.includes('co')&&!/co-?op|cooperativ|junto|mesmo time/.test(t))r.modos.splice(r.modos.indexOf('co'),1); // "online contra" = PvP online
   if(/multiplayer|multi player| multi /.test(t)&&!r.modos.length)add('multi');
   if(r.n===1||/ sozinho | solo |singleplayer|single player/.test(t)){r.n=r.n||1;add('solo')}
   if(/co-?op|cooperativ|junto|em equipe|ajudar|mesmo time/.test(t)&&!r.modos.some(m=>m!=='solo'))r.coop=true;
-  const all=[...new Set(games.flatMap(g=>g.generos))];
-  for(const g of all){const ng=norm(g);
+  const all=[...new Set([...GEN,...games.flatMap(g=>g.generos)])];
+  for(const g of all){const ng=norm(g);if(ng==='cooperativo')continue; // "cooperativo" é modo, não gênero
     for(const w of [ng,...(SYN[ng]||[])]){const mt=new RegExp('\\s'+w.trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(s|es)?\\s').exec(t);if(!mt)continue;const i=mt.index+1;
       (/(sem|nada de|nao|menos)\s*$/.test(t.slice(Math.max(0,i-12),i))?r.notGens:r.gens).push(g);break}}
   if(/\smmos?\s/.test(t))r.gens.push('MMO','MMORPG'); // MMO inclui MMORPG
@@ -208,15 +222,17 @@ function showUnd(){
   u.innerHTML=(p.length?'Entendi: '+p.map(x=>`<span class="t">${esc(x)}</span>`).join(''):'Não entendi bem. Diz quantas pessoas e o modo (história co-op, online, local, PvP) ou um gênero.')+' <button id="undX">limpar</button>';
   $('#undX').onclick=()=>{smart=null;$('#askI').value='';showUnd();render()};
 }
+function limparBarra(){$('#q').value='';$('#np').value='';$('#gen').value='';for(const k in F)F[k]=false;
+  document.querySelectorAll('[data-f]').forEach(b=>b.setAttribute('aria-pressed','false'))}
 $('#askF').onsubmit=async e=>{
-  e.preventDefault();const v=$('#askI').value.trim();ai=null;smart=null;
+  e.preventDefault();const v=$('#askI').value.trim();ai=null;smart=null;limparBarra();
   if(!v){showUnd();render();return}
   if(BOT){
     const u=$('#und');u.textContent='Pensando…';
     try{
       const r=await(await fetch(BOT+'?q='+encodeURIComponent(v))).json();
       if(r.erro)throw new Error(r.erro);
-      ai=new Set((r.nomes||[]).map(norm));if(!ai.size)ai=null;
+      ai=new Set((r.nomes||[]).map(limpo));if(!ai.size)ai=null;
       u.innerHTML='<b style="color:var(--acc)">Sugestão:</b>&nbsp;'+esc(r.resposta)+' <button id="undX">ver todos</button>';
       $('#undX').onclick=()=>{ai=null;$('#askI').value='';u.innerHTML='';render()};
       render();return;
@@ -227,14 +243,14 @@ $('#askF').onsubmit=async e=>{
 /* ---------- lista ---------- */
 function modosHTML(g,n,dest){
   const L=[];
-  const q=v=>v>=99?'':' até '+v;
-  if(g.solo)L.push(['solo','Single player']);
-  if(g.ho)L.push(['ho','História co-op'+q(g.ho)]);
-  if(g.co)L.push(['co','Co-op online'+q(g.co)]);
-  if(g.cl)L.push(['cl','Co-op local'+q(g.cl)]);
-  if(g.pvp)L.push(['pvp','PvP'+(g.pvp>=99?'':' squad até '+g.pvp)]);
+  const q=v=>v>=99?'':': <b>'+v+'</b>';
+  if(g.solo)L.push(['solo','Single player','Dá pra jogar sozinho']);
+  if(g.ho)L.push(['ho','História co-op'+q(g.ho),'Até '+g.ho+' pessoas jogam a história juntas']);
+  if(g.co)L.push(['co','Online'+q(g.co),'Co-op online: até '+g.co+' no mesmo time']);
+  if(g.cl)L.push(['cl','Local'+q(g.cl),'Co-op local (mesmo PC/sofá): até '+g.cl]);
+  if(g.pvp)L.push(['pvp','PvP'+q(g.pvp),'PvP: squad de até '+g.pvp]);
   if(!L.length)return'<span class="ob">Modos ainda não preenchidos</span>';
-  return L.map(([m,t])=>`<span class="m${dest.includes(m)||(n&&!dest.length&&modoServe(g,m,n))?' on':''}">${esc(t)}</span>`).join('');
+  return L.map(([m,t,dica])=>`<span class="m${dest.includes(m)||(n&&!dest.length&&modoServe(g,m,n))||(dest.includes('multi')&&m!=='solo'&&modoServe(g,m,n))?' on':''}" title="${esc(dica)}">${t}</span>`).join('');
 }
 function render(){
   const q=norm($('#q').value),nBar=+$('#np').value||0,gn=$('#gen').value;
@@ -244,7 +260,7 @@ function render(){
   const list=games.filter(g=>{
     if(q&&!norm(g.nome).includes(q))return false;
     if(gn&&!g.generos.includes(gn))return false;
-    if(ai&&!ai.has(norm(g.nome)))return false;
+    if(ai&&!ai.has(limpo(g.nome)))return false;
     if(!serve(g,n,modos,smart&&smart.coop))return false;
     if(smart){
       if(smart.gens.length&&!smart.gens.some(x=>g.generos.includes(x)))return false;
@@ -268,8 +284,7 @@ function fillGenres(){
 }
 $('#q').oninput=render;$('#np').oninput=render;$('#gen').onchange=render;
 document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{F[b.dataset.f]=!F[b.dataset.f];b.setAttribute('aria-pressed',F[b.dataset.f]);render()});
-$('#clr').onclick=()=>{ai=null;$('#q').value='';$('#np').value='';$('#gen').value='';for(const k in F)F[k]=false;
-  document.querySelectorAll('[data-f]').forEach(b=>b.setAttribute('aria-pressed','false'));smart=null;$('#askI').value='';showUnd();render()};
+$('#clr').onclick=()=>{ai=null;limparBarra();smart=null;$('#askI').value='';showUnd();render()};
 
 function fail(html){$('#cnt').textContent='';const m=$('#msg');m.hidden=false;m.innerHTML=html}
 async function load(){
