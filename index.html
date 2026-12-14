@@ -52,7 +52,9 @@ main{padding:8px 0 60px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:14px;margin-top:10px}
 .g{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px}
 .g h3{margin:0;font-size:19px;line-height:1.2}
-.pl{font-weight:700;font-size:15px}
+.md{display:flex;flex-wrap:wrap;gap:6px}
+.m{font-size:14px;font-weight:600;padding:4px 10px;border-radius:8px;border:1px solid var(--line)}
+.m.on{background:var(--acc);color:#16181b;border-color:var(--acc)}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
 .t{font-size:13px;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--band) 14%,var(--card));border:1px solid var(--line)}
 .t.y{background:var(--acc);color:#16181b;border-color:var(--acc)}
@@ -79,11 +81,13 @@ main{padding:8px 0 60px}
 <div class="bar">
   <div class="wrap">
     <input type="search" id="q" placeholder="Buscar pelo nome" aria-label="Buscar pelo nome">
-    <input type="number" id="np" min="1" max="64" placeholder="Jogadores" aria-label="Quantos jogadores">
-    <button class="chip" data-f="coopOnline" aria-pressed="false">Co-op online</button>
-    <button class="chip" data-f="coopLocal" aria-pressed="false">Co-op local / sofá</button>
-    <button class="chip" data-f="historiaCoop" aria-pressed="false">História em co-op</button>
-    <button class="chip" data-f="pvp" aria-pressed="false">PvP</button>
+    <input type="number" id="np" min="1" max="64" placeholder="Quantos?" aria-label="Quantas pessoas vão jogar">
+    <button class="chip" data-f="solo" aria-pressed="false">Single player</button>
+    <button class="chip" data-f="multi" aria-pressed="false">Multiplayer</button>
+    <button class="chip" data-f="ho" aria-pressed="false">História co-op</button>
+    <button class="chip" data-f="co" aria-pressed="false">Co-op online</button>
+    <button class="chip" data-f="cl" aria-pressed="false">Co-op local / sofá</button>
+    <button class="chip" data-f="pvp" aria-pressed="false">PvP (squad)</button>
     <select id="gen" aria-label="Gênero"><option value="">Todos os gêneros</option></select>
     <button class="chip" id="clr">Limpar</button>
   </div>
@@ -101,11 +105,12 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=s=>String(s??'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
 const yes=v=>['sim','s','x','true','1','yes','y','verdadeiro'].includes(norm(v));
+/* número de um modo: 4 → 4; "sim"/"x" → 99 (tem, número desconhecido); vazio/"não"/0 → 0 */
+const cnt=v=>{const n=parseInt(v,10);if(!isNaN(n))return Math.max(0,n);return yes(v)?99:0};
 
-let games=[];
-const F={coopOnline:false,coopLocal:false,historiaCoop:false,pvp:false};
-let smart=null,ai=null;
-const fits=(g,n)=>g.minJog<=n&&(g.maxJog==null||n<=g.maxJog); // {n, coop, flags:{}, gens:[], notGens:[]}
+const MODOS={solo:'Single player',multi:'Multiplayer',ho:'História co-op',co:'Co-op online',cl:'Co-op local',pvp:'PvP'};
+let games=[],ai=null,smart=null;
+const F={solo:false,multi:false,ho:false,co:false,cl:false,pvp:false};
 
 /* ---------- planilha ---------- */
 function csvUrl(u){
@@ -122,51 +127,85 @@ function parseCSV(t){
     else if(c=='\n'||c=='\r'){if(c=='\r'&&t[i+1]=='\n')i++;row.push(f);rows.push(row);row=[];f=''}
     else f+=c}
   if(f||row.length){row.push(f);rows.push(row)}
-  return rows.filter(r=>r.some(x=>x.trim()));
+  return rows.filter(r=>r.some(x=>String(x).trim()));
 }
-const COLS={nome:['nome','jogo'],minJog:['min','minjog','min jogadores','minimo'],maxJog:['max','maxjog','max jogadores','maximo'],coopOnline:['coop online','co-op online','online'],coopLocal:['coop local','co-op local','local','sofa'],historiaCoop:['historia coop','historia co-op','campanha coop','historia'],pvp:['pvp','versus'],generos:['generos','genero'],duracao:['duracao'],obs:['obs','observacao','observacoes'],steam:['steam','link','link steam']};
+function gviz(id){
+  return new Promise((ok,no)=>{
+    const cb='__jogos'+Date.now(),s=document.createElement('script');
+    const t=setTimeout(()=>{fim();no(new Error('a planilha não respondeu; ela está pública?'))},12000);
+    function fim(){clearTimeout(t);delete window[cb];s.remove()}
+    window[cb]=res=>{fim();
+      if(res.status==='error'){no(new Error((res.errors&&res.errors[0]&&res.errors[0].detailed_message)||'erro da planilha'));return}
+      const tb=res.table,val=c=>c==null?'':(c.v!=null?String(c.v):(c.f||''));
+      const head=tb.cols.map(c=>c.label||''),body=tb.rows.map(r=>r.c.map(val));
+      ok(head.some(Boolean)?[head,...body]:body)};
+    s.onerror=()=>{fim();no(new Error('sem conexão com o Google'))};
+    s.src=`https://docs.google.com/spreadsheets/d/${id}/gviz/tq?headers=1&tqx=responseHandler:${cb}${ABA?'&sheet='+encodeURIComponent(ABA):''}&t=${Date.now()}`;
+    document.head.appendChild(s);
+  });
+}
+const GEN=['Ação','Aventura','RPG','MMORPG','MMO','Luta','Tiro','Battle Royale','Hero Shooter','MOBA','Sobrevivência','Terror','Estratégia','Puzzle','Plataforma','Corrida','Esporte','Simulação','Roguelike','Soulslike','Metroidvania','Hack and Slash','Stealth','Mundo aberto','Sandbox','Construção','Party','Cartas','Ritmo','Narrativo','Cooperativo'];
+const GALIAS={'action':'Ação','adventure':'Aventura','acao e aventura':'Ação','fps':'Tiro','shooter':'Tiro','survival':'Sobrevivência','horror':'Terror','strategy':'Estratégia','racing':'Corrida','sports':'Esporte','esportes':'Esporte','simulation':'Simulação','open world':'Mundo aberto','massivamente multijogador':'MMO','massively multiplayer':'MMO','roguelite':'Roguelike'};
+const canon=s=>{const n=norm(s);return GEN.find(x=>norm(x)===n)||GALIAS[n]||s.charAt(0).toUpperCase()+s.slice(1)};
+const COLS={nome:['nome','jogo'],solo:['solo','singleplayer'],ho:['historia coop','historia co-op','campanha coop'],co:['coop online','co-op online'],cl:['coop local','co-op local'],pvp:['pvp','versus'],generos:['generos','genero'],duracao:['duracao'],obs:['obs','observacao','observacoes'],steam:['steam','link']};
 function toGames(rows){
   const h=rows[0].map(norm),idx={};
   for(const k in COLS)idx[k]=h.findIndex(x=>COLS[k].includes(x));
   if(idx.nome<0)idx.nome=0;
-  return rows.slice(1).map(r=>{const v=k=>idx[k]>=0?(r[idx[k]]||'').trim():'';
-    const mn=parseInt(v('minJog'))||1,mx=parseInt(v('maxJog'));
-    return{nome:v('nome'),minJog:mn,maxJog:isNaN(mx)?null:Math.max(mn,mx),coopOnline:yes(v('coopOnline')),coopLocal:yes(v('coopLocal')),historiaCoop:yes(v('historiaCoop')),pvp:yes(v('pvp')),
-      generos:v('generos').split(/[,;\/]/).map(s=>s.trim()).filter(Boolean),duracao:v('duracao'),obs:v('obs'),steam:v('steam')}}).filter(g=>g.nome);
+  return rows.slice(1).map(r=>{const v=k=>idx[k]>=0?String(r[idx[k]]??'').trim():'';
+    const g={nome:v('nome'),solo:yes(v('solo')),ho:cnt(v('ho')),co:cnt(v('co')),cl:cnt(v('cl')),pvp:cnt(v('pvp')),
+      generos:[...new Set(v('generos').split(/[,;\/]/).map(s=>s.trim()).filter(Boolean).map(canon))],duracao:v('duracao'),obs:v('obs')==='-'?'':v('obs'),steam:v('steam')};
+    g.max=Math.max(g.solo?1:0,g.ho,g.co,g.cl,g.pvp);return g}).filter(g=>g.nome);
 }
 
-/* ---------- busca em português ---------- */
-const NUM={um:1,uma:1,sozinho:1,solo:1,dois:2,duas:2,dupla:2,casal:2,tres:3,trio:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10};
-const SYN={terror:['terror','medo','horror','assustador'],tiro:['tiro','fps','shooter','atirar'],corrida:['corrida','carro','carros'],luta:['luta','porrada'],puzzle:['puzzle','quebra-cabeca','quebra cabeca','enigma'],sobrevivencia:['sobrevivencia','survival'],estrategia:['estrategia'],rpg:['rpg'],plataforma:['plataforma'],party:['party','festa','zoeira','resenha'],esporte:['esporte','futebol'],simulacao:['simulacao','simulador'],construcao:['construcao','construir'],roguelike:['roguelike','roguelite'],aventura:['aventura'],acao:['acao']};
+/* ---------- regra principal: o jogo serve? ----------
+   n = quantas pessoas; modos = modos pedidos (todos precisam valer).
+   Sem modo: serve se ALGUM modo comporta n pessoas (1 pessoa = Solo). */
+function modoServe(g,m,n){
+  if(m==='solo')return g.solo&&(!n||n===1);
+  if(m==='multi')return['ho','co','cl','pvp'].some(k=>modoServe(g,k,n));
+  return g[m]>0&&(!n||(n>=2&&g[m]>=n));
+}
+function serve(g,n,modos,coopQualquer){
+  if(coopQualquer&&!(modoServe(g,'co',n)||modoServe(g,'cl',n)||modoServe(g,'ho',n)))return false;
+  if(modos.length)return modos.every(m=>modoServe(g,m,n));
+  if(!n)return true;
+  if(n===1)return g.solo;
+  return['ho','co','cl','pvp'].some(m=>g[m]>=n);
+}
+
+/* ---------- busca escrita (sem IA) ---------- */
+const NUM={sozinho:1,solo:1,'so eu':1,dois:2,duas:2,dupla:2,casal:2,tres:3,trio:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10};
+const SYN={terror:['terror','medo','horror','assustador'],tiro:['tiro','fps','shooter','atirar'],corrida:['corrida','carro','carros'],luta:['luta','porrada'],puzzle:['puzzle','quebra-cabeca','quebra cabeca','enigma'],sobrevivencia:['sobrevivencia','survival'],estrategia:['estrategia'],rpg:['rpg'],plataforma:['plataforma'],party:['party','festa','zoeira','resenha'],esporte:['esporte','futebol'],simulacao:['simulacao','simulador'],construcao:['construcao','construir'],roguelike:['roguelike','roguelite'],aventura:['aventura'],acao:['acao'],'mundo aberto':['mundo aberto','open world'],cartas:['cartas','carta'],mmorpg:['mmorpg'],mmo:['mmo'],'battle royale':['battle royale','br'],moba:['moba'],soulslike:['soulslike','souls like','tipo dark souls'],'hero shooter':['hero shooter'],metroidvania:['metroidvania'],stealth:['stealth','furtivo'],sandbox:['sandbox'],narrativo:['narrativo'],ritmo:['ritmo','musica'],'hack and slash':['hack and slash','hack n slash']};
 function understand(text){
-  const t=' '+norm(text).replace(/[^\w\s-]/g,' ')+' ';
-  const r={n:0,coop:false,flags:{},gens:[],notGens:[]};
-  const d=t.match(/\b(\d{1,2})\s*(jogador|pessoa|player|p\b|galera|amigo)?/);
+  const t=' '+norm(text).replace(/[^\w\s-]/g,' ').replace(/\s+/g,' ')+' ';
+  const r={n:0,modos:[],coop:false,gens:[],notGens:[]};
+  const d=t.match(/\b(\d{1,2})\b/);
   if(d)r.n=+d[1];else for(const w in NUM)if(t.includes(' '+w+' ')){r.n=NUM[w];break}
-  if(/co-?op|cooperativ|junto|em equipe|ajudar/.test(t))r.coop=true;
-  if(/online|internet|cada um na sua casa|a distancia/.test(t))r.flags.coopOnline=true;
-  if(/local|sofa|tela dividida|mesmo pc|mesma tela|split/.test(t))r.flags.coopLocal=true;
-  if(/historia|campanha|enredo|narrativ/.test(t))r.flags.historiaCoop=true;
-  if(/pvp|\bcontra\b|competitiv|versus|\bvs\b|rivalidade/.test(t))r.flags.pvp=true;
+  const add=m=>{if(!r.modos.includes(m))r.modos.push(m)};
+  if(/historia|campanha|enredo|narrativ/.test(t))add('ho');
+  if(/online|internet|cada um na sua casa|a distancia|discord/.test(t))add('co');
+  if(/ local |sofa|tela dividida|mesmo pc|mesma tela|split|controle/.test(t))add('cl');
+  if(/pvp| contra |competitiv|versus| vs |rivalidade|x1|squad|ranqueada/.test(t))add('pvp');
+  if(/multiplayer|multi player| multi /.test(t)&&!r.modos.length)add('multi');
+  if(r.n===1||/ sozinho | solo |singleplayer|single player/.test(t)){r.n=r.n||1;add('solo')}
+  if(/co-?op|cooperativ|junto|em equipe|ajudar|mesmo time/.test(t)&&!r.modos.some(m=>m!=='solo'))r.coop=true;
   const all=[...new Set(games.flatMap(g=>g.generos))];
-  for(const g of all){const ng=norm(g);const words=[ng,...(SYN[ng]||[])];
-    for(const w of words){const i=t.indexOf(w);if(i<0)continue;
-      const before=t.slice(Math.max(0,i-12),i);
-      (/(sem|nada de|nao|menos)\s*$/.test(before)?r.notGens:r.gens).push(g);break}}
-  if(r.flags.historiaCoop||r.flags.coopOnline||r.flags.coopLocal)r.coop=false;
+  for(const g of all){const ng=norm(g);
+    for(const w of [ng,...(SYN[ng]||[])]){const mt=new RegExp('\\s'+w.trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(s|es)?\\s').exec(t);if(!mt)continue;const i=mt.index+1;
+      (/(sem|nada de|nao|menos)\s*$/.test(t.slice(Math.max(0,i-12),i))?r.notGens:r.gens).push(g);break}}
+  if(/\smmos?\s/.test(t))r.gens.push('MMO','MMORPG'); // MMO inclui MMORPG
+  r.gens=[...new Set(r.gens)];
   return r;
 }
 function showUnd(){
-  const u=$('#und');
-  if(!smart){u.innerHTML='';return}
+  const u=$('#und');if(!smart){u.innerHTML='';return}
   const p=[];
-  if(smart.n)p.push(smart.n===1?'1 jogador':smart.n+' jogadores');
-  if(smart.coop)p.push('co-op');
-  const L={coopOnline:'co-op online',coopLocal:'co-op local',historiaCoop:'história em co-op',pvp:'PvP'};
-  for(const k in smart.flags)p.push(L[k]);
+  if(smart.n)p.push(smart.n===1?'1 pessoa':smart.n+' pessoas');
+  if(smart.coop)p.push('co-op (online ou local)');
+  smart.modos.forEach(m=>p.push(MODOS[m]));
   smart.gens.forEach(g=>p.push(g));smart.notGens.forEach(g=>p.push('sem '+g));
-  u.innerHTML=p.length?'Entendi: '+p.map(x=>`<span class="t">${esc(x)}</span>`).join('')+' <button id="undX">limpar</button>'
-    :'Não entendi bem. Tenta falar quantos jogadores, se é co-op, online ou local, história, ou um gênero. <button id="undX">limpar</button>';
+  u.innerHTML=(p.length?'Entendi: '+p.map(x=>`<span class="t">${esc(x)}</span>`).join(''):'Não entendi bem. Diz quantas pessoas e o modo (história co-op, online, local, PvP) ou um gênero.')+' <button id="undX">limpar</button>';
   $('#undX').onclick=()=>{smart=null;$('#askI').value='';showUnd();render()};
 }
 $('#askF').onsubmit=async e=>{
@@ -186,30 +225,40 @@ $('#askF').onsubmit=async e=>{
   smart=understand(v);showUnd();render()};
 
 /* ---------- lista ---------- */
-function plTxt(g){if(g.maxJog==null)return g.minJog+'+ jogadores (confira)';return g.minJog===g.maxJog?(g.minJog===1?'1 jogador':g.minJog+' jogadores'):g.minJog+'–'+g.maxJog+' jogadores'}
+function modosHTML(g,n,dest){
+  const L=[];
+  const q=v=>v>=99?'':' até '+v;
+  if(g.solo)L.push(['solo','Single player']);
+  if(g.ho)L.push(['ho','História co-op'+q(g.ho)]);
+  if(g.co)L.push(['co','Co-op online'+q(g.co)]);
+  if(g.cl)L.push(['cl','Co-op local'+q(g.cl)]);
+  if(g.pvp)L.push(['pvp','PvP'+(g.pvp>=99?'':' squad até '+g.pvp)]);
+  if(!L.length)return'<span class="ob">Modos ainda não preenchidos</span>';
+  return L.map(([m,t])=>`<span class="m${dest.includes(m)||(n&&!dest.length&&modoServe(g,m,n))?' on':''}">${esc(t)}</span>`).join('');
+}
 function render(){
-  const q=norm($('#q').value),n=+$('#np').value||0,gn=$('#gen').value;
+  const q=norm($('#q').value),nBar=+$('#np').value||0,gn=$('#gen').value;
+  const mBar=Object.keys(F).filter(k=>F[k]);
+  const n=nBar||(smart&&smart.n)||0;
+  const modos=[...new Set([...mBar,...(smart?smart.modos:[])])];
   const list=games.filter(g=>{
     if(q&&!norm(g.nome).includes(q))return false;
-    if(n&&!fits(g,n))return false;
-    if(ai&&!ai.has(norm(g.nome)))return false;
-    for(const k in F)if(F[k]&&!g[k])return false;
     if(gn&&!g.generos.includes(gn))return false;
+    if(ai&&!ai.has(norm(g.nome)))return false;
+    if(!serve(g,n,modos,smart&&smart.coop))return false;
     if(smart){
-      if(smart.n&&!fits(g,smart.n))return false;
-      if(smart.coop&&!(g.coopOnline||g.coopLocal))return false;
-      for(const k in smart.flags)if(!g[k])return false;
       if(smart.gens.length&&!smart.gens.some(x=>g.generos.includes(x)))return false;
       if(smart.notGens.some(x=>g.generos.includes(x)))return false;
     }
     return true}).sort((a,b)=>a.nome.localeCompare(b.nome,'pt'));
   $('#grid').innerHTML=list.map(g=>`<article class="g">
-    <h3>${esc(g.nome)}</h3><span class="pl">${esc(plTxt(g))}</span>
-    <span class="tags">${g.historiaCoop?'<span class="t y">História co-op</span>':''}${g.coopOnline?'<span class="t">Co-op online</span>':''}${g.coopLocal?'<span class="t">Co-op local</span>':''}${g.pvp?'<span class="t r">PvP</span>':''}${g.generos.map(x=>`<span class="t">${esc(x)}</span>`).join('')}</span>
+    <h3>${esc(g.nome)}</h3>
+    <div class="md">${modosHTML(g,n,modos)}</div>
+    <span class="tags">${g.generos.map(x=>`<span class="t">${esc(x)}</span>`).join('')}</span>
     ${g.duracao?`<p class="ob">${esc(g.duracao)}</p>`:''}${g.obs?`<p class="ob">${esc(g.obs)}</p>`:''}
     ${/^https:\/\//.test(g.steam)?`<a href="${esc(g.steam)}" target="_blank" rel="noopener">Ver na Steam</a>`:''}
   </article>`).join('');
-  $('#cnt').textContent=`${list.length} de ${games.length} jogos`;
+  $('#cnt').textContent=`${list.length} de ${games.length} jogos`+(n?` · ${n===1?'1 pessoa':n+' pessoas'}`:'')+(modos.length?' · '+modos.map(m=>MODOS[m]).join(' + '):'');
   const m=$('#msg');
   if(games.length&&!list.length){m.hidden=false;m.textContent='Nenhum jogo bate com isso. Tenta tirar algum filtro.'}else if(games.length)m.hidden=true;
 }
@@ -223,22 +272,6 @@ $('#clr').onclick=()=>{ai=null;$('#q').value='';$('#np').value='';$('#gen').valu
   document.querySelectorAll('[data-f]').forEach(b=>b.setAttribute('aria-pressed','false'));smart=null;$('#askI').value='';showUnd();render()};
 
 function fail(html){$('#cnt').textContent='';const m=$('#msg');m.hidden=false;m.innerHTML=html}
-/* lê a planilha pelo Google (funciona até abrindo o arquivo direto do PC) */
-function gviz(id){
-  return new Promise((ok,no)=>{
-    const cb='__jogos'+Date.now(),s=document.createElement('script');
-    const t=setTimeout(()=>{fim();no(new Error('a planilha não respondeu; ela está pública?'))},12000);
-    function fim(){clearTimeout(t);delete window[cb];s.remove()}
-    window[cb]=res=>{fim();
-      if(res.status==='error'){no(new Error((res.errors&&res.errors[0]&&res.errors[0].detailed_message)||'erro da planilha'));return}
-      const tb=res.table,val=c=>c==null?'':(c.v!=null?String(c.v):(c.f||''));
-      const head=tb.cols.map(c=>c.label||''),body=tb.rows.map(r=>r.c.map(val));
-      ok(head.some(Boolean)?[head,...body]:body)};
-    s.onerror=()=>{fim();no(new Error('sem conexão com o Google'))};
-    s.src=`https://docs.google.com/spreadsheets/d/${id}/gviz/tq?headers=1&tqx=responseHandler:${cb}${ABA?'&sheet='+encodeURIComponent(ABA):''}&t=${Date.now()}`;
-    document.head.appendChild(s);
-  });
-}
 async function load(){
   if(!PLANILHA){fail('Falta configurar a planilha. Abra o arquivo <code>index.html</code> e cole o link da Planilha Google em <code>const PLANILHA = ""</code>, lá no começo do arquivo.');return}
   try{
